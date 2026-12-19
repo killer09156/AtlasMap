@@ -1,0 +1,17 @@
+name: package-hnmod
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack
+        run: |
+          mkdir -p out
+          zip -X -r out/atlascraft-0.1.0.hnmod horizon-native.json mixins
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlascraft-hnmod
+          path: out/atlascraft-0.1.0.hnmod
