@@ -1,30 +1,31 @@
-# AtlasCraft feature specification
+# AtlasCraft feature specification — مواصفات الميزات
 
-## Milestone 0 — compatibility discovery
-- Confirm exact Starling 0.9.3 build/revision and active mod API.
-- Confirm whether this build expects Horizon native `.hmod` source packages or a Sunrise `.smod` package.
-- Inspect the official Minimap mod's manifest, API hooks, settings, and build instructions for the same pinned game revision.
-- Do not guess a manifest format or revision pin.
+آخر تحديث: 19 ديسمبر 2026 (v0.4.2، مجرّبة على التابلت)
 
-## Milestone 1 — minimap configuration
-- Square shape.
-- Upper-left HUD position.
-- North-up orientation.
-- Terrain colors supplied by the game's supported minimap renderer.
-- Player marker.
-- Target coverage: 128 blocks; confirm whether this means radius or total width.
+## منفّذ ويعمل / Implemented & working
 
-## Milestone 2 — information overlays
-- X/Y/Z coordinates.
-- Nearby entity markers, only where the public API exposes safe client-visible entity data.
-- Distinguish hostile creatures from passive animals if the API exposes entity categories.
+- [x] خريطة مربعة أعلى اليسار (64px)، شمال ثابت فوق، تغطية ~128 بلوك (2 بلوك لكل بكسل)
+- [x] ألوان تضاريس حقيقية بألوان خريطة فانيلا + تظليل ارتفاع، تحديث تدريجي (صفّان كل إطار)
+- [x] إحداثيات X/Y/Z مباشرة تحت الخريطة (مرسومة مقاطع لتفادي انعكاس النص العربي)
+- [x] سهم لاعب برتقالي بإطار أبيض يدور مع اتجاه النظر
+- [x] Waypoints: إضافة بمفتاح P / زر لمس مخصص، حذف أقرب نقطة بـO، حفظ دائم في ملف،
+      رسم معيّن بنفسجي على الخريطة مع تثبيت على الطرف عند البعد، تصفية حسب البُعد
 
-## Milestone 3 — exploration tools
-- User-created waypoints.
-- Large map screen.
-- Saved map exploration data, if supported.
+## موقوف مؤقتًا / Paused
 
-## Non-goals for the first prototype
-- No x-ray view or hidden-entity detection.
-- No reading server-private data.
-- No claims of compatibility until built and tested on Starling 0.9.3.
+- [ ] علامات الكائنات القريبة (عدائية حمراء / مسالمة صفراء / لاعبون سماويون):
+      كُتبت في v0.4.0 لكن أُزيلت في v0.4.2 لأن واجهة تعداد الكائنات مختلفة بين
+      Sunrise Nightly (`entities_in`) وStarling 0.9.3 (`visit_entities_in`) بلا صيغة مشتركة.
+      ترجع عند تحديث نسخة Sunrise داخل Starling.
+
+## مخطط / Planned
+
+- [ ] وضع كهوف/نذر: رسم الأرض تحت اللاعب بدل السطح فوقه
+- [ ] شاشة خريطة عالم كبيرة
+- [ ] تسمية النقاط يدويًا وإدارتها من شاشة
+- [ ] بيانات استكشاف محفوظة إن دعمتها الواجهة
+
+## غير أهداف / Non-goals
+
+- لا كشف مخفي (x-ray) ولا قراءة بيانات خاصة بالسيرفر؛ الخريطة ترسم ما يرسله السيرفر للعميل أصلًا.
+- لا ادعاءات توافق إلا بعد البناء والتجربة على Starling 0.9.3.

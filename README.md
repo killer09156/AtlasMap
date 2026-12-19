@@ -1,29 +1,63 @@
-# AtlasCraft
+# AtlasCraft 🗺️
 
-An independent Minecraft mapping and exploration mod project targeting Starling 0.9.3 / Minecraft 26.3.
+مود خريطة مصغّرة (Minimap) لعميل **Starling 0.9.3** (المبني على Sunrise) في Minecraft 26.3 على أندرويد ARM64.
+A minimap mod for **Starling 0.9.3** (Sunrise-based), Minecraft 26.3, Android ARM64.
 
-## Current status
+**الإصدار الحالي / Current version: 0.4.2** — مجرّب ويعمل على التابلت (19 ديسمبر 2026).
+Tested and working on a tablet (19 Dec 2026).
 
-**Planning scaffold only — not a working or installable mod yet.**
+## الميزات / Features
 
-The official Starling documentation describes two relevant mod paths:
-- Content mods (`.hmod`) for data/assets, without runtime code.
-- Native mods for code-level features such as HUD integration.
+- 🗺️ خريطة مربعة أعلى اليسار، الشمال ثابت فوق (لا تدور مع اللاعب)، تغطية ~128 بلوك
+  Square top-left minimap, north-up, ~128-block coverage
+- 🎨 ألوان تضاريس حقيقية بألوان خريطة فانيلا مع تظليل حسب الارتفاع، وتحديث تدريجي خفيف على الأداء
+  Real terrain colors using vanilla map colors with height shading, incremental low-cost updates
+- 📍 إحداثيات X / Y / Z مباشرة تحت الخريطة — Live X/Y/Z coordinates under the map
+- 🧭 سهم لاعب برتقالي يدور مع اتجاه نظرك — Orange player arrow rotating with your facing direction
+- 📌 نقاط Waypoints تنحفظ حتى بعد إغلاق اللعبة، وتظهر على الخريطة حتى لو بعيدة (تثبت على الطرف باتجاهها)
+  Persistent waypoints, drawn on the map and clamped to the edge when far away
 
-A minimap renderer already exists in the Horizon game client, and the official Minimap native mod configures it. AtlasCraft should investigate and extend supported public hooks rather than implement a second terrain renderer blindly.
+## المتطلبات / Requirements
 
-## Intended features
+- Starling **0.9.3** (Sunrise) — Minecraft **26.3** — جهاز ARM64
+- المود أصلي (native) بلغة Rust بصيغة `.smod`، ويُبنى على جهازك عبر Compile
 
-- Square minimap in the upper-left corner.
-- North-up orientation (map does not rotate with the player).
-- 128-block display radius/range target (exact interpretation to be confirmed in implementation).
-- Terrain colors similar to vanilla map colors.
-- Player marker and X/Y/Z coordinates.
-- Nearby entity markers, subject to supported API and multiplayer/server rules.
-- Waypoints and a larger world-map view as later milestones.
+## التثبيت / Install
 
-## Compatibility
+1. نزّل ملف `atlascraft.smod` من الإصدارات (Releases) أو ابنِه من المصدر (تحت).
+2. افتح الملف بتطبيق Starling لاستيراده.
+3. داخل اللعبة: **Options > Mods > Compile** وانتظر انتهاء التجميع.
+4. اضغط **Restart now** وادخل عالمًا — بتظهر الخريطة أعلى اليسار.
+5. بعد كل تحديث لـStarling أعد Compile.
 
-Target: Starling 0.9.3, Minecraft 26.3, ARM64 Android.
+## أزرار النقاط / Waypoint buttons
 
-Do not install this scaffold in Starling. It contains project notes only, not a compiled mod package.
+تحت الخريطة زرّا **[+]** أخضر و**[−]** أحمر مرسومان كمؤشر بصري. الإضافة والحذف يكونان بمفتاحي **P** (إضافة نقطة بمكانك) و**O** (حذف أقرب نقطة):
+
+- **كيبورد:** اضغط P / O مباشرة.
+- **لمس (تابلت):** من داخل اللعبة **Options > Controls > Touch Controls** عدّل التخطيط (MCPE أو GoyControl)، وأضف زرًا مخصصًا مربوطًا بمفتاح **P** وحطّه فوق زر [+]، وزرًا ثانيًا بمفتاح **O** فوق زر [−]، مع إيقاف Pass-Thru، ثم احفظ. كذا الضغطة تضيف نقطة بدون ما تتحرك الكاميرا.
+
+النقطة تنحفظ باسم تلقائي «نقطة 1»، «نقطة 2»... مع رسالة تأكيد في الشات، وتُحفظ في ملف داخل مجلد بيانات المود وتُصفّى حسب البُعد (نقاط العالم العادي لا تظهر في النذر والعكس).
+
+## حدود معروفة / Known limits
+
+- **علامات الكائنات** (وحوش/حيوانات/لاعبون) موقوفة مؤقتًا: واجهة قراءة الكائنات مختلفة بين Sunrise Nightly وStarling 0.9.3 ولا توجد صيغة مشتركة؛ ترجع عند تحديث Starling.
+- **القائمة الدائرية ليد التحكم:** لا يمكن إضافة إجراءات مود داخلها حاليًا (خاناتها للإجراءات الجاهزة فقط).
+- **النذر والكهوف:** الخريطة ترسم أول سطح فوقك، فغالبًا ترى ألوان السقف بدل الأرض. الإند يعمل بشكل طبيعي.
+- لا توجد شاشة خريطة عالم كبيرة بعد (مخطط لها).
+
+## البناء من المصدر / Build from source
+
+```bash
+cargo sunrise-mod check
+cargo sunrise-mod build
+# الناتج: target/sunrise-mod/atlascraft.smod
+```
+
+الكود كله في `src/lib.rs`، والبيان في `sunrise-mod.toml`. لا تعدّل تثبيتات `[native]` يدويًا؛ الأداة تديرها.
+
+## الوثائق / Docs
+
+- [docs/FEATURE_SPEC.md](docs/FEATURE_SPEC.md) — المواصفات: المنفّذ والمخطط
+- [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) — التوافق واختلافات الواجهة
+- [docs/BUILD_CHECKLIST.md](docs/BUILD_CHECKLIST.md) — خطوات الفحص والبناء والتجميع

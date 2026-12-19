@@ -1,11 +1,32 @@
-# Compatibility research notes
+# Compatibility — التوافق
 
-Research source: official Starling and Horizon documentation.
+آخر تحديث: 19 ديسمبر 2026
 
-- Starling states that it runs Horizon mods.
-- Starling documents content mods (`.hmod`) and native mods; its older `.hnmod` and earlier WebAssembly formats are no longer supported on the current line.
-- Horizon's official Minimap is a native mod. The game provides the minimap drawing path; the native mod configures it.
-- The current Sunrise documentation describes `.smod` for Sunrise native mods. This must not be assumed to be the format for Starling 0.9.3 without checking that exact build.
-- Fabric/NeoForge `.jar` mods do not run directly because they target Minecraft's Java runtime, which Horizon does not have.
+## الهدف المجرّب / Verified target
 
-Before coding, pin the exact Starling 0.9.3 source revision and inspect the matching official Minimap source and native-mod template.
+- **Starling 0.9.3** (APK arm64-v8a)، **Minecraft 26.3**، أندرويد ARM64.
+- منذ 0.9.1 صار Starling مبنيًا على **Sunrise** (فرع من Horizon): مودات Starling هي مودات
+  Sunrise — نفس الواجهة، أداة `cargo sunrise-mod`، وحزمة `.smod`.
+- المود الأصلي Rust يُستورد ثم يُبنى على الجهاز: Options > Mods > Compile، ويُعاد Compile
+  بعد كل تحديث لـStarling.
+- صيغة `.hnmod` القديمة متقاعدة ومرفوضة؛ مودات Fabric/NeoForge ‏(`.jar`) لا تعمل.
+
+## قاعدة التوافق في هذا المشروع
+
+الكود يُبنى محليًا ضد Sunrise Nightly، لكن Compile على الجهاز يبنيه ضد نسخة Sunrise
+الأقدم داخل Starling 0.9.3. لذلك: **لا تُستخدم إلا واجهات موجودة في النسختين معًا**،
+وكل واجهة تُتحقق من وثائق 0.9.3 قبل استخدامها. اختلافات واجهة كسرت التجميع فعليًا:
+
+| الواجهة | Nightly | Starling 0.9.3 | الحل |
+|---|---|---|---|
+| طبقات HUD | `GuiLayer` + `gui_layer_draw` | مسجّل بإغلاقات، بلا هذين النوعين | الرسم في `render_gui_post` (v0.2.1) |
+| أوامر العميل | `CommandEvent` + خطاف `command` | غير موجودة | إزالة الأوامر، أزرار P/O (v0.4.2) |
+| تعداد الكائنات | `entities_in` | `visit_entities_in` فقط | إيقاف علامات الكائنات مؤقتًا |
+| البُعد الحالي | `host.dimension()` | `level.dimension().id(host)` | استخدام صيغة 0.9.3 المشتركة |
+| إجراءات القائمة الدائرية | غير موجودة | خانات ثابتة، معرّف المود يظهر Missing | غير مدعومة حاليًا |
+
+## ملاحظات
+
+- ربط الكود مباشرة بـ`mod_api` (تجنّب إعادة التصدير عبر وحدة وسيطة — كسرت مودات أخرى على 0.9.3).
+- لا خطاف خريطة مصغّرة جاهز في Sunrise؛ الخريطة تُرسم يدويًا في HUD وتقرأ البلوكات
+  من قطع العميل المرسلة من السيرفر دون تحميل أعمدة جديدة.
