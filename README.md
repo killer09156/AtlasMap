@@ -1,10 +1,13 @@
-# AtlasCraft 🗺️
+# AtlasMap 🗺️
+
+(سابقًا AtlasCraft — formerly AtlasCraft; معرّف المود الداخلي واسم الملف بقيا `atlascraft` / `atlascraft.smod` حتى لا تضيع النقاط المحفوظة)
+(formerly AtlasCraft — internal mod id and file name stay `atlascraft` / `atlascraft.smod` so saved waypoints survive)
 
 مود خريطة مصغّرة (Minimap) لعميل **Starling 0.9.3** (المبني على Sunrise) في Minecraft 26.3 على أندرويد ARM64.
 A minimap mod for **Starling 0.9.3** (Sunrise-based), Minecraft 26.3, Android ARM64.
 
-**الإصدار الحالي / Current version: 0.5.0** — مجرّب ويعمل على التابلت (20 ديسمبر 2026).
-Tested and working on a tablet (20 Dec 2026).
+**الإصدار الحالي / Current version: 0.5.3** — الاسم الجديد AtlasMap + وضع سطح/كهف هجين (20 ديسمبر 2026).
+New name AtlasMap + hybrid surface/cave mode (20 Dec 2026).
 
 ## الميزات / Features
 
@@ -16,6 +19,8 @@ Tested and working on a tablet (20 Dec 2026).
 - 🧭 سهم لاعب برتقالي يدور مع اتجاه نظرك — Orange player arrow rotating with your facing direction
 - 📌 نقاط Waypoints تنحفظ حتى بعد إغلاق اللعبة، وتظهر على الخريطة حتى لو بعيدة (تثبت على الطرف باتجاهها)
   Persistent waypoints, drawn on the map and clamped to the edge when far away
+- 🏔️ وضع سطح/كهف هجين (v0.5.3): في العالم العادي الخريطة تعرض السطح بشكل عام ثابتًا مهما صعدت أو نزلت، وإذا دخلت كهفًا تتحول تلقائيًا لعرض طبقة الكهف حول مستواك
+  Hybrid surface/cave mode: stable overworld surface view, automatically switching to the cave layer around your level underground
 - 🌀 علامة بوابة الإند: معيّن بنفسجي مكتوب جنبه **End** يكشف البوابة من مسافة 80 بلوك
   (حتى لو إطارها غير مفعّل، وبوابات القيتواي في الإند)، وينحفظ موقعها لكل بُعد فتبقى
   العلامة تدلّك عليها من بعيد مثبّتة على طرف الخريطة
@@ -49,7 +54,7 @@ Tested and working on a tablet (20 Dec 2026).
 
 - **علامات الكائنات** (وحوش/حيوانات/لاعبون) موقوفة مؤقتًا: واجهة قراءة الكائنات مختلفة بين Sunrise Nightly وStarling 0.9.3 ولا توجد صيغة مشتركة؛ ترجع عند تحديث Starling.
 - **القائمة الدائرية ليد التحكم:** لا يمكن إضافة إجراءات مود داخلها حاليًا (خاناتها للإجراءات الجاهزة فقط).
-- **النذر والكهوف:** الخريطة ترسم أول سطح فوقك، فغالبًا ترى ألوان السقف بدل الأرض. الإند يعمل بشكل طبيعي.
+- **النذر:** الخريطة ترسم أول سطح فوقك، فغالبًا ترى ألوان السقف بدل الأرض. الكهوف في العالم العادي لها وضع طبقة تلقائي من v0.5.3. الإند يعمل بشكل طبيعي.
 - لا توجد شاشة خريطة عالم كبيرة بعد (مخطط لها).
 
 ## البناء من المصدر / Build from source

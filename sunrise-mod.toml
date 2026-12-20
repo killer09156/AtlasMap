@@ -1,6 +1,6 @@
 id = "atlascraft"
-name = "atlascraft"
-version = "0.5.0"
+name = "AtlasMap"
+version = "0.5.3"
 description = ""
 authors = []
 # A native mod: Rust in src/, compiled by `cargo sunrise-mod build` against the game build [native] pins, beside data/ and assets/.

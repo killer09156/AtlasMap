@@ -1,5 +1,10 @@
-//! AtlasCraft: a minimap HUD for Starling (Sunrise native mod).
-//! v0.5.0: End-portal marker (incremental underground scan for
+//! AtlasMap: a minimap HUD for Starling (Sunrise native mod).
+//! v0.5.2: hybrid overworld scan — surface-stable generally (v0.5.1
+//! fixed column scan from near build height, independent of player Y),
+//! but auto-switches to a cave layer around the player when thick rock
+//! overhead says the player is underground. Other dimensions keep the
+//! player-relative scan. v0.5.0: End-portal marker (incremental
+//! underground scan for
 //! end_portal / end_portal_frame / end_gateway, persisted per dimension)
 //! plus v0.4.2: 64px north-up minimap with real terrain colors (vanilla map
 //! colors), directional player arrow, north indicator, live X/Y/Z
@@ -26,10 +31,43 @@ const SIDE: usize = 64;
 const BLOCKS_PER_PIXEL: i32 = 2;
 /// Rows rescanned per frame; a full refresh takes SIDE/ROWS_PER_FRAME frames.
 const ROWS_PER_FRAME: usize = 2;
-/// Surface search window around the player's Y.
+/// Surface search window around the player's Y (non-overworld only).
 const SCAN_UP: i32 = 32;
 const SCAN_DOWN: i32 = 48;
+/// Overworld: fixed full-column surface scan, independent of player Y,
+/// so the map shows the surface generally and does not change when the
+/// player ascends/descends (caves, towers, cliffs). 319 is the top
+/// buildable block; -64 the world bottom.
+const OVERWORLD_TOP_Y: i32 = 319;
+const OVERWORLD_BOTTOM_Y: i32 = -64;
+/// Coarse probe step for the overworld column scan: probe every 16
+/// blocks down from the top, then refine the 15 blocks above the first
+/// colored probe. A naive 319..-64 scan would cost ~256 reads for a
+/// typical y=64 surface column; probing costs ~17 + up to 15 refine
+/// reads, comparable to the old player-relative window. Trade-off: a
+/// colored layer thinner than the probe step with air at both probes
+/// around it (e.g. a lone 1-block floating platform) can be skipped in
+/// favour of the ground below; trees, roofs and terrain are thick
+/// enough to hit a probe or the refine segment above one.
+const OVERWORLD_PROBE_STEP: i32 = 16;
 const UNKNOWN: u32 = 0xFF2A2E33;
+/// Cave detection (overworld only): sample the column above the
+/// player's head plus four columns 3 blocks out; a column counts as
+/// "underground" when the solid overhead is thick (see cave_column),
+/// and cave mode needs a majority (3 of 5) so a cliff wall, house
+/// roof or tree canopy next to/above the player does not trigger it.
+/// The candidate mode must hold for CAVE_CONFIRM_FRAMES consecutive
+/// frames before switching, so standing at a cave mouth does not
+/// flicker between surface and cave layers.
+const CAVE_SCAN_UP: i32 = 80;
+const CAVE_CONFIRM_FRAMES: u32 = 30;
+/// Cave layer window: start just above the player's feet level
+/// (anchor_y + 1) so tunnel ceilings are not drawn instead of the
+/// floor, down to anchor_y - CAVE_SCAN_DOWN for drops/pits. The Y
+/// anchor only moves after a >=6-block vertical change, so jumping
+/// or small steps do not redraw the layer.
+const CAVE_SCAN_DOWN: i32 = 48;
+const CAVE_REANCHOR_Y: i32 = 6;
 /// End-portal scan: columns sampled every 2 blocks out to this radius
 /// (beyond the 64-block map half-width, so the marker can edge-clamp
 /// and point the way), full Y column in slices under a read budget.
@@ -43,8 +81,11 @@ struct Cache {
     /// ARGB per pixel, row-major; row 0 is north (-Z).
     pixels: [u32; SIDE * SIDE],
     heights: [i32; SIDE * SIDE],
-    /// World block coords the cache is anchored to (map center).
-    anchor: Option<(i32, i32)>,
+    /// World block coords + dimension + cave flag + Y anchor the cache
+    /// is anchored to (map center). In surface mode the scan window is
+    /// fixed and Y is ignored, so vertical movement alone never
+    /// re-anchors; in cave mode anchor_y fixes the layer drawn.
+    anchor: Option<(i32, i32, String, bool, i32)>,
     next_row: usize,
 }
 
@@ -103,8 +144,16 @@ struct PortalScan {
     kind: String,
 }
 
+/// Surface/cave mode with switch debounce (see CAVE_CONFIRM_FRAMES).
+#[derive(Default)]
+struct ModeState {
+    cave: bool,
+    pending: Option<(bool, u32)>,
+}
+
 #[derive(Default)]
 struct Mod {
+    mode: Mutex<ModeState>,
     portals: Mutex<Portals>,
     portal_scan: Mutex<PortalScan>,
     cache: Mutex<Cache>,
@@ -275,7 +324,7 @@ impl Hooks for Mod {
                 format!("Y {}", py.floor() as i64),
                 format!("Z {}", pz.floor() as i64),
             ],
-            None => vec!["AtlasCraft".to_string()],
+            None => vec!["AtlasMap".to_string()],
         };
         let gap = 4.0;
         let widths: Vec<f32> = segments.iter().map(|s| draw.text_width(s)).collect();
@@ -323,7 +372,7 @@ impl Mod {
     fn add_auto_waypoint(&self, host: &mut dyn ClientHost) -> String {
         self.load_waypoints(host);
         let Some(pos) = host.local_player().and_then(|p| p.entity().position(host)) else {
-            return "AtlasCraft: no player position".to_string();
+            return "AtlasMap: no player position".to_string();
         };
         let wp = {
             let mut waypoints = self.waypoints.lock().unwrap();
@@ -342,13 +391,13 @@ impl Mod {
             wp
         };
         self.save_waypoints(host);
-        format!("AtlasCraft: أُضيفت {} عند {}, {}, {}", wp.name, wp.x, wp.y, wp.z)
+        format!("AtlasMap: أُضيفت {} عند {}, {}, {}", wp.name, wp.x, wp.y, wp.z)
     }
 
     fn delete_nearest_waypoint(&self, host: &mut dyn ClientHost) -> String {
         self.load_waypoints(host);
         let Some(pos) = host.local_player().and_then(|p| p.entity().position(host)) else {
-            return "AtlasCraft: no player position".to_string();
+            return "AtlasMap: no player position".to_string();
         };
         let dimension = current_dimension(host);
         let removed = {
@@ -369,9 +418,9 @@ impl Mod {
         match removed {
             Some(wp) => {
                 self.save_waypoints(host);
-                format!("AtlasCraft: حُذفت {}", wp.name)
+                format!("AtlasMap: حُذفت {}", wp.name)
             }
-            None => "AtlasCraft: لا توجد نقاط لحذفها".to_string(),
+            None => "AtlasMap: لا توجد نقاط لحذفها".to_string(),
         }
     }
 
@@ -634,29 +683,100 @@ impl Mod {
         self.scan_portal(host, level, px, py, pz);
         let states = host.block_states();
         let center = (px.floor() as i32, pz.floor() as i32);
-        let top_y = py.floor() as i32 + SCAN_UP;
-        let bottom_y = py.floor() as i32 - SCAN_DOWN;
+        // Dimension via the documented-in-both level.dimension().id(host)
+        // form (id() is Option<&str> in 0.9.3, Option<String> in Nightly;
+        // the map bridges both).
+        let dimension = level
+            .dimension()
+            .id(host)
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| "minecraft:overworld".to_string());
+        let overworld = dimension == "minecraft:overworld";
+        // Hybrid overworld: surface-stable generally, cave layer when
+        // underground. Detection + debounce only in the overworld;
+        // elsewhere the mode resets to surface (player-relative scan).
+        let cave = if overworld {
+            let candidate = detect_cave(host, level, &states, px, py, pz);
+            let mut mode = self.mode.lock().unwrap();
+            match candidate {
+                Some(c) if c != mode.cave => {
+                    let count = match mode.pending {
+                        Some((p, n)) if p == c => n + 1,
+                        _ => 1,
+                    };
+                    if count >= CAVE_CONFIRM_FRAMES {
+                        mode.cave = c;
+                        mode.pending = None;
+                    } else {
+                        mode.pending = Some((c, count));
+                    }
+                }
+                Some(_) => mode.pending = None,
+                None => {} // unloaded overhead: keep current mode
+            }
+            mode.cave
+        } else {
+            *self.mode.lock().unwrap() = ModeState::default();
+            false
+        };
+        let player_y = py.floor() as i32;
+        // Non-overworld window (Nether roof, End islands) as before;
+        // overworld windows are chosen per row from the cache anchor.
+        let (top_y, bottom_y) = (player_y + SCAN_UP, player_y - SCAN_DOWN);
 
         let mut cache = self.cache.lock().unwrap();
-        let reanchor = match cache.anchor {
+        let (dimension_changed, mode_changed) = match &cache.anchor {
+            Some((_, _, dim, was_cave, _)) => (*dim != dimension, *was_cave != cave),
+            None => (false, false),
+        };
+        let reanchor = match &cache.anchor {
             None => true,
-            Some((ax, az)) => {
+            Some((ax, az, _, _, anchor_y)) => {
                 let moved = (center.0 - ax).abs().max((center.1 - az).abs());
-                moved >= 16 || (cache.next_row == 0 && moved >= 4)
+                // Surface mode: XZ movement only, Y never re-anchors.
+                // Cave mode: also re-anchor after a real level change.
+                let level_changed = cave && (player_y - anchor_y).abs() >= CAVE_REANCHOR_Y;
+                dimension_changed
+                    || mode_changed
+                    || level_changed
+                    || moved >= 16
+                    || (cache.next_row == 0 && moved >= 4)
             }
         };
         if reanchor {
-            cache.anchor = Some(center);
+            cache.anchor = Some((center.0, center.1, dimension, cave, player_y));
             cache.next_row = 0;
+            if dimension_changed || mode_changed {
+                // Don't show the previous dimension's / layer's terrain
+                // while the rows cycle over.
+                cache.pixels = [UNKNOWN; SIDE * SIDE];
+                cache.heights = [i32::MIN; SIDE * SIDE];
+            }
         }
-        let (ax, az) = cache.anchor.unwrap();
+        let (ax, az, _, _, anchor_y) = cache.anchor.clone().unwrap();
 
         for _ in 0..ROWS_PER_FRAME {
             let row = cache.next_row;
             let wz = az + (row as i32 - SIDE as i32 / 2) * BLOCKS_PER_PIXEL;
             for col in 0..SIDE {
                 let wx = ax + (col as i32 - SIDE as i32 / 2) * BLOCKS_PER_PIXEL;
-                let (color, height) = column_color(host, level, &states, wx, wz, top_y, bottom_y);
+                let (color, height) = if overworld && !cave {
+                    column_color_surface(host, level, &states, wx, wz)
+                } else if overworld {
+                    // Cave layer: floor/walls around the anchored level,
+                    // starting below tunnel ceilings (anchor_y + 1).
+                    column_color(
+                        host,
+                        level,
+                        &states,
+                        wx,
+                        wz,
+                        anchor_y + 1,
+                        anchor_y - CAVE_SCAN_DOWN,
+                    )
+                } else {
+                    column_color(host, level, &states, wx, wz, top_y, bottom_y)
+                };
                 let idx = row * SIDE + col;
                 let north_h = if row > 0 {
                     cache.heights[(row - 1) * SIDE + col]
@@ -747,6 +867,125 @@ fn column_color(
     (None, i32::MIN)
 }
 
+/// Overworld surface color for one column: first map-colored block
+/// scanning the fixed OVERWORLD_TOP_Y..=OVERWORLD_BOTTOM_Y column,
+/// independent of player Y. Probes every OVERWORLD_PROBE_STEP blocks,
+/// then refines the segment above the first colored probe so tree
+/// canopies and roofs keep their true top block/height. Water/leaves
+/// stop the scan exactly as in column_color (they have map colors);
+/// air/colorless blocks are skipped. Unloaded column (block_state
+/// None at any probe) = UNKNOWN.
+fn column_color_surface(
+    host: &dyn ClientHost,
+    level: mod_api::LevelRef,
+    states: &mod_api::BlockStates<'_>,
+    wx: i32,
+    wz: i32,
+) -> (Option<u8>, i32) {
+    // Some(id) = colored block, None = air/colorless, Err = unloaded.
+    let read = |y: i32| -> Result<Option<u8>, ()> {
+        let state = level.block_state(host, [wx, y, wz]).ok_or(())?;
+        Ok(states.map_color(state).filter(|id| *id != 0))
+    };
+    let mut probe = OVERWORLD_TOP_Y;
+    loop {
+        match read(probe) {
+            Err(()) => return (None, i32::MIN), // unloaded column
+            Ok(Some(id)) => {
+                // Refine above the probe: the true surface may sit in
+                // the segment between this probe and the one above.
+                let mut y = (probe + OVERWORLD_PROBE_STEP - 1).min(OVERWORLD_TOP_Y);
+                while y > probe {
+                    match read(y) {
+                        Err(()) => return (None, i32::MIN),
+                        Ok(Some(top_id)) => return (Some(top_id), y),
+                        Ok(None) => y -= 1,
+                    }
+                }
+                return (Some(id), probe);
+            }
+            Ok(None) => {
+                if probe <= OVERWORLD_BOTTOM_Y {
+                    return (None, i32::MIN);
+                }
+                probe = (probe - OVERWORLD_PROBE_STEP).max(OVERWORLD_BOTTOM_Y);
+            }
+        }
+    }
+}
+
+/// One sampled column counts as underground when the solid overhead
+/// is thick: a continuous run of >=8 map-colored blocks starting
+/// within 48 blocks above the head (cave roof under terrain; a house
+/// roof / tree canopy / bridge is 1-3 thick), or >=12 solid blocks in
+/// total with the topmost >=24 above the player and the first within
+/// 16 (layered caves/basements with air gaps between floors).
+fn cave_column(max_run: i32, total: i32, first_dist: Option<i32>, top_dist: i32) -> bool {
+    match first_dist {
+        None => false,
+        Some(first) => {
+            (max_run >= 8 && first <= 48) || (total >= 12 && top_dist >= 24 && first <= 16)
+        }
+    }
+}
+
+/// Underground? Samples the column above the player's head and four
+/// columns 3 blocks out (so a vertical shaft or cave mouth overhead
+/// does not hide the cave, and one cliff/building wall beside the
+/// player is not enough): cave when at least 3 of 5 columns have
+/// thick solid overhead. "Solid" = nonzero vanilla map color, the
+/// same proxy the terrain scan uses (air/torch/glass are colorless).
+/// None when too many sampled columns are unloaded to judge.
+fn detect_cave(
+    host: &dyn ClientHost,
+    level: mod_api::LevelRef,
+    states: &mod_api::BlockStates<'_>,
+    px: f64,
+    py: f64,
+    pz: f64,
+) -> Option<bool> {
+    let (cx, cz) = (px.floor() as i32, pz.floor() as i32);
+    let start_y = py.floor() as i32 + 2; // above the head
+    let top_y = (start_y + CAVE_SCAN_UP).min(OVERWORLD_TOP_Y);
+    let mut cave_cols = 0;
+    let mut judged = 0;
+    for (dx, dz) in [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3)] {
+        let (mut run, mut max_run, mut total) = (0, 0, 0);
+        let mut first_dist = None;
+        let mut top_dist = 0;
+        let mut unloaded = false;
+        for y in start_y..=top_y {
+            let Some(state) = level.block_state(host, [cx + dx, y, cz + dz]) else {
+                unloaded = true;
+                break;
+            };
+            if states.map_color(state).filter(|id| *id != 0).is_some() {
+                run += 1;
+                max_run = max_run.max(run);
+                total += 1;
+                if first_dist.is_none() {
+                    first_dist = Some(y - start_y);
+                }
+                top_dist = y - start_y;
+            } else {
+                run = 0;
+            }
+        }
+        if unloaded && total == 0 {
+            continue; // cannot judge this column
+        }
+        judged += 1;
+        if cave_column(max_run, total, first_dist, top_dist) {
+            cave_cols += 1;
+        }
+    }
+    if judged < 3 {
+        None
+    } else {
+        Some(cave_cols >= 3)
+    }
+}
+
 fn shade(
     id: Option<u8>,
     height: i32,
@@ -779,13 +1018,28 @@ fn current_dimension(host: &dyn ClientHost) -> String {
 }
 
 fn greeting(player: &str) -> String {
-    format!("atlascraft says hello, {player}!")
+    format!("AtlasMap says hello, {player}!")
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn greets_the_player_by_name() {
-        assert_eq!(super::greeting("Alex"), "atlascraft says hello, Alex!");
+        assert_eq!(super::greeting("Alex"), "AtlasMap says hello, Alex!");
+    }
+
+    #[test]
+    fn cave_column_thresholds() {
+        // Open sky / house roof / tree canopy: thin overhead, surface.
+        assert!(!super::cave_column(0, 0, None, 0));
+        assert!(!super::cave_column(1, 1, Some(1), 1));
+        assert!(!super::cave_column(3, 4, Some(2), 6));
+        // Cave roof: thick continuous rock overhead.
+        assert!(super::cave_column(30, 30, Some(3), 33));
+        // Layered basement/cave: gaps, but lots of solid far above.
+        assert!(super::cave_column(4, 14, Some(2), 28));
+        // Thick but very far overhead (deep ravine under an overhang
+        // lip / floating island): not a cave layer.
+        assert!(!super::cave_column(10, 10, Some(60), 70));
     }
 }
