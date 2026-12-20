@@ -1,5 +1,7 @@
 //! AtlasCraft: a minimap HUD for Starling (Sunrise native mod).
-//! v0.4.2: 64px north-up minimap with real terrain colors (vanilla map
+//! v0.5.0: End-portal marker (incremental underground scan for
+//! end_portal / end_portal_frame / end_gateway, persisted per dimension)
+//! plus v0.4.2: 64px north-up minimap with real terrain colors (vanilla map
 //! colors), directional player arrow, north indicator, live X/Y/Z
 //! coordinates, and persistent waypoints managed with the P/O keys
 //! (drawn [+]/[-] buttons). No client commands: CommandEvent does not
@@ -28,6 +30,13 @@ const ROWS_PER_FRAME: usize = 2;
 const SCAN_UP: i32 = 32;
 const SCAN_DOWN: i32 = 48;
 const UNKNOWN: u32 = 0xFF2A2E33;
+/// End-portal scan: columns sampled every 2 blocks out to this radius
+/// (beyond the 64-block map half-width, so the marker can edge-clamp
+/// and point the way), full Y column in slices under a read budget.
+const PORTAL_RADIUS: i32 = 80;
+const PORTAL_STEP: i32 = 2;
+const PORTAL_READS_PER_FRAME: usize = 3072;
+const PORTAL_BOTTOM_Y: i32 = -64;
 
 #[derive(Clone)]
 struct Cache {
@@ -65,8 +74,39 @@ struct Waypoints {
     list: Vec<Waypoint>,
 }
 
+#[derive(Clone)]
+struct Portal {
+    x: i32,
+    y: i32,
+    z: i32,
+    dimension: String,
+    kind: String,
+}
+
+#[derive(Default)]
+struct Portals {
+    loaded: bool,
+    list: Vec<Portal>,
+}
+
+/// Incremental portal scan state: walks sampled columns row by row,
+/// resuming mid-column when the per-frame read budget runs out.
+#[derive(Default)]
+struct PortalScan {
+    anchor: Option<(i32, i32, String)>,
+    col: usize,
+    y: Option<i32>,
+    top_y: i32,
+    /// Running average of hits in the current cycle (cluster center).
+    hits: u32,
+    sum: (i64, i64, i64),
+    kind: String,
+}
+
 #[derive(Default)]
 struct Mod {
+    portals: Mutex<Portals>,
+    portal_scan: Mutex<PortalScan>,
     cache: Mutex<Cache>,
     waypoints: Mutex<Waypoints>,
     /// Previous physical key states for edge detection in client_tick_post.
@@ -190,6 +230,30 @@ impl Hooks for Mod {
                     let letter = first.to_string();
                     draw.text(&letter, [wx + 3.0, wy - 4.0], 0xFFFFAAFF, true);
                 }
+            }
+        }
+
+        // End-portal marker: bigger purple ring-diamond with white
+        // outline and an "End" label, edge-clamped like waypoints so it
+        // points the way when the portal is outside the box.
+        if let Some([px, _, pz]) = pos {
+            let dimension = current_dimension(host);
+            let portals = self.portals.lock().unwrap();
+            for portal in portals.list.iter().filter(|p| p.dimension == dimension) {
+                let dx = ((portal.x as f64 - px) / BLOCKS_PER_PIXEL as f64)
+                    .clamp(-(BOX as f64 / 2.0 - 5.0), BOX as f64 / 2.0 - 5.0);
+                let dz = ((portal.z as f64 - pz) / BLOCKS_PER_PIXEL as f64)
+                    .clamp(-(BOX as f64 / 2.0 - 5.0), BOX as f64 / 2.0 - 5.0);
+                let (mx, my) = (x + BOX / 2.0 + dx as f32, y + BOX / 2.0 + dz as f32);
+                for (dy, w) in [(-5.0f32, 1.0f32), (-4.0, 3.0), (-3.0, 5.0), (-2.0, 7.0), (-1.0, 9.0), (0.0, 9.0), (1.0, 7.0), (2.0, 5.0), (3.0, 3.0), (4.0, 1.0)] {
+                    draw.fill([mx - w / 2.0, my + dy, w, 1.0], 0xFFFFFFFF);
+                }
+                for (dy, w) in [(-4.0f32, 1.0f32), (-3.0, 3.0), (-2.0, 5.0), (-1.0, 7.0), (0.0, 7.0), (1.0, 5.0), (2.0, 3.0), (3.0, 1.0)] {
+                    draw.fill([mx - w / 2.0, my + dy, w, 1.0], 0xFF7B1FA2);
+                }
+                draw.fill([mx - 1.0, my - 1.0, 3.0, 3.0], 0xFF101418);
+                draw.fill([mx, my, 1.0, 1.0], 0xFFE1BEE7);
+                draw.text("End", [mx + 5.0, my - 4.0], 0xFFE1BEE7, true);
             }
         }
 
@@ -361,6 +425,200 @@ impl Mod {
         let _ = std::fs::write(&path, text.join("\n"));
     }
 
+
+    fn portals_path(host: &dyn ClientHost) -> PathBuf {
+        host.instance_dir()
+            .join("sunrise-mod-data")
+            .join("atlascraft")
+            .join("portals.txt")
+    }
+
+    fn load_portals(&self, host: &dyn ClientHost) {
+        let mut portals = self.portals.lock().unwrap();
+        if portals.loaded {
+            return;
+        }
+        portals.loaded = true;
+        let Ok(text) = std::fs::read_to_string(Self::portals_path(host)) else {
+            return;
+        };
+        for line in text.lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            if parts.len() == 5 {
+                if let (Ok(x), Ok(y), Ok(z)) =
+                    (parts[1].parse(), parts[2].parse(), parts[3].parse())
+                {
+                    portals.list.push(Portal {
+                        dimension: parts[0].to_string(),
+                        x,
+                        y,
+                        z,
+                        kind: parts[4].to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn save_portals(&self, host: &dyn ClientHost) {
+        let path = Self::portals_path(host);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let portals = self.portals.lock().unwrap();
+        let text: Vec<String> = portals
+            .list
+            .iter()
+            .map(|p| format!("{}\t{}\t{}\t{}\t{}", p.dimension, p.x, p.y, p.z, p.kind))
+            .collect();
+        let _ = std::fs::write(&path, text.join("\n"));
+    }
+
+    /// Record/refresh the portal for a dimension (one per dimension:
+    /// the stronghold portal, the End exit portal/gateway). Persisted
+    /// so the marker keeps pointing the way from far away.
+    fn record_portal(&self, host: &dyn ClientHost, portal: Portal) {
+        self.load_portals(host);
+        {
+            let mut portals = self.portals.lock().unwrap();
+            // Avoid rewriting the file every frame while the scan
+            // refines the cluster center by a block at a time.
+            if let Some(old) = portals.list.iter().find(|p| p.dimension == portal.dimension) {
+                if (old.x - portal.x).abs() <= 1
+                    && (old.y - portal.y).abs() <= 1
+                    && (old.z - portal.z).abs() <= 1
+                    && old.kind == portal.kind
+                {
+                    return;
+                }
+            }
+            portals.list.retain(|p| p.dimension != portal.dimension);
+            portals.list.push(portal);
+        }
+        self.save_portals(host);
+    }
+
+    /// Incremental underground scan for End portal blocks. Detection:
+    /// host.block_state_id("minecraft:end_portal") etc. resolve the
+    /// default state in BOTH Nightly and Starling 0.9.3 (0.9.3 book:
+    /// baked-models / fluid-interactions; Nightly BlockStatesHost), and
+    /// state.block() compares the block ignoring properties, so portal
+    /// frames match in any facing/eye variant. Columns are sampled
+    /// every PORTAL_STEP blocks out to PORTAL_RADIUS, scanning the full
+    /// Y column (portal is underground) under a per-frame read budget,
+    /// resuming mid-column. A cycle restarts when the player moves
+    /// >32 blocks or changes dimension; hits are averaged into a
+    /// cluster center and recorded as soon as found.
+    fn scan_portal(
+        &self,
+        host: &dyn ClientHost,
+        level: mod_api::LevelRef,
+        px: f64,
+        py: f64,
+        pz: f64,
+    ) {
+        self.load_portals(host);
+        let dimension = current_dimension(host);
+        let center = (px.floor() as i32, pz.floor() as i32);
+        let keys: Vec<(mod_api::BlockKey, &str)> = [
+            ("minecraft:end_portal", "end_portal"),
+            ("minecraft:end_portal_frame", "end_portal_frame"),
+            ("minecraft:end_gateway", "end_gateway"),
+        ]
+        .iter()
+        .filter_map(|(id, kind)| host.block_state_id(id).map(|st| (st.block(), *kind)))
+        .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let side = (2 * PORTAL_RADIUS / PORTAL_STEP + 1) as usize;
+        let mut found: Option<Portal> = None;
+        {
+            let mut scan = self.portal_scan.lock().unwrap();
+            let restart = match &scan.anchor {
+                None => true,
+                Some((ax, az, dim)) => {
+                    *dim != dimension
+                        || (center.0 - ax).abs().max((center.1 - az).abs()) > 32
+                }
+            };
+            if restart {
+                scan.anchor = Some((center.0, center.1, dimension.clone()));
+                scan.col = 0;
+                scan.y = None;
+                scan.top_y = (py.floor() as i32 + 48).min(160);
+                scan.hits = 0;
+                scan.sum = (0, 0, 0);
+                scan.kind.clear();
+            }
+            let (ax, az, _) = scan.anchor.clone().unwrap();
+            let mut budget = PORTAL_READS_PER_FRAME;
+            while budget > 0 && scan.col < side * side {
+                let (row, col) = (scan.col / side, scan.col % side);
+                let wx = ax + (col as i32 * PORTAL_STEP - PORTAL_RADIUS);
+                let wz = az + (row as i32 * PORTAL_STEP - PORTAL_RADIUS);
+                let mut y = scan.y.unwrap_or(scan.top_y);
+                let mut column_done = false;
+                while budget > 0 && y >= PORTAL_BOTTOM_Y {
+                    budget -= 1;
+                    match level.block_state(host, [wx, y, wz]) {
+                        None => {
+                            column_done = true; // unloaded column
+                            break;
+                        }
+                        Some(state) => {
+                            if let Some((_, kind)) =
+                                keys.iter().find(|(key, _)| *key == state.block())
+                            {
+                                // Prefer the portal surface over its frame.
+                                if scan.hits == 0 || *kind != "end_portal_frame" {
+                                    if *kind != "end_portal_frame"
+                                        && scan.kind == "end_portal_frame"
+                                    {
+                                        scan.hits = 0;
+                                        scan.sum = (0, 0, 0);
+                                    }
+                                    scan.kind = kind.to_string();
+                                    scan.hits += 1;
+                                    scan.sum.0 += wx as i64;
+                                    scan.sum.1 += y as i64;
+                                    scan.sum.2 += wz as i64;
+                                    let n = scan.hits as i64;
+                                    found = Some(Portal {
+                                        x: (scan.sum.0 / n) as i32,
+                                        y: (scan.sum.1 / n) as i32,
+                                        z: (scan.sum.2 / n) as i32,
+                                        dimension: dimension.clone(),
+                                        kind: scan.kind.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    y -= 1;
+                }
+                if column_done || y < PORTAL_BOTTOM_Y {
+                    scan.col += 1;
+                    scan.y = None;
+                } else {
+                    scan.y = Some(y);
+                }
+            }
+            if scan.col >= side * side {
+                // Cycle finished; next frame starts a fresh one only
+                // after moving (anchor kept), by parking col at end
+                // until the restart check fires. If nothing was found
+                // this cycle, keep any persisted marker.
+                if scan.hits == 0 {
+                    scan.anchor = None;
+                }
+            }
+        }
+        if let Some(portal) = found {
+            self.record_portal(host, portal);
+        }
+    }
+
     /// Rescan a few rows of the cached map around the player.
     fn refresh(
         &self,
@@ -373,6 +631,7 @@ impl Mod {
         let Some(level) = player.level(host) else {
             return;
         };
+        self.scan_portal(host, level, px, py, pz);
         let states = host.block_states();
         let center = (px.floor() as i32, pz.floor() as i32);
         let top_y = py.floor() as i32 + SCAN_UP;

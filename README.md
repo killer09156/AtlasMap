@@ -3,8 +3,8 @@
 مود خريطة مصغّرة (Minimap) لعميل **Starling 0.9.3** (المبني على Sunrise) في Minecraft 26.3 على أندرويد ARM64.
 A minimap mod for **Starling 0.9.3** (Sunrise-based), Minecraft 26.3, Android ARM64.
 
-**الإصدار الحالي / Current version: 0.4.2** — مجرّب ويعمل على التابلت (19 ديسمبر 2026).
-Tested and working on a tablet (19 Dec 2026).
+**الإصدار الحالي / Current version: 0.5.0** — مجرّب ويعمل على التابلت (20 ديسمبر 2026).
+Tested and working on a tablet (20 Dec 2026).
 
 ## الميزات / Features
 
@@ -16,6 +16,12 @@ Tested and working on a tablet (19 Dec 2026).
 - 🧭 سهم لاعب برتقالي يدور مع اتجاه نظرك — Orange player arrow rotating with your facing direction
 - 📌 نقاط Waypoints تنحفظ حتى بعد إغلاق اللعبة، وتظهر على الخريطة حتى لو بعيدة (تثبت على الطرف باتجاهها)
   Persistent waypoints, drawn on the map and clamped to the edge when far away
+- 🌀 علامة بوابة الإند: معيّن بنفسجي مكتوب جنبه **End** يكشف البوابة من مسافة 80 بلوك
+  (حتى لو إطارها غير مفعّل، وبوابات القيتواي في الإند)، وينحفظ موقعها لكل بُعد فتبقى
+  العلامة تدلّك عليها من بعيد مثبّتة على طرف الخريطة
+  End portal marker: purple **End** diamond detecting the portal within 80 blocks
+  (including an unactivated frame and End gateways), saved per dimension and
+  edge-clamped so it keeps pointing the way when you are far
 
 ## المتطلبات / Requirements
 
