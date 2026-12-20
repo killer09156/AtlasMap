@@ -1,7 +1,7 @@
 # AtlasMap 🗺️
 
-(سابقًا AtlasCraft — formerly AtlasCraft; معرّف المود الداخلي واسم الملف بقيا `atlascraft` / `atlascraft.smod` حتى لا تضيع النقاط المحفوظة)
-(formerly AtlasCraft — internal mod id and file name stay `atlascraft` / `atlascraft.smod` so saved waypoints survive)
+(سابقًا AtlasCraft — formerly AtlasCraft; معرّف المود الداخلي بقى `atlascraft` حتى لا تضيع النقاط المحفوظة، وملف التنزيل صار `atlasmap.smod`)
+(formerly AtlasCraft — internal mod id stays `atlascraft` so saved waypoints survive; the download file is `atlasmap.smod`)
 
 مود خريطة مصغّرة (Minimap) لعميل **Starling 0.9.3** (المبني على Sunrise) في Minecraft 26.3 على أندرويد ARM64.
 A minimap mod for **Starling 0.9.3** (Sunrise-based), Minecraft 26.3, Android ARM64.
@@ -35,7 +35,7 @@ New name AtlasMap + hybrid surface/cave mode (20 Dec 2026).
 
 ## التثبيت / Install
 
-1. نزّل ملف `atlascraft.smod` من الإصدارات (Releases) أو ابنِه من المصدر (تحت).
+1. نزّل ملف `atlasmap.smod` من الإصدارات (Releases) أو ابنِه من المصدر (تحت).
 2. افتح الملف بتطبيق Starling لاستيراده.
 3. داخل اللعبة: **Options > Mods > Compile** وانتظر انتهاء التجميع.
 4. اضغط **Restart now** وادخل عالمًا — بتظهر الخريطة أعلى اليسار.
